@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 # ---------- НАСТРОЙКИ ----------
-VERSION = 3          # увеличивать перед каждым обновлением на GitHub
+VERSION = 4          # увеличивать перед каждым обновлением на GitHub
 UPDATE_URL = "https://raw.githubusercontent.com/M1noryxd/fish-macro/main/fish_macro.py"
 UPDATE_CHECK = True  # False - не проверять обновления при запуске
 
@@ -292,11 +292,12 @@ def main():
     def keys():
         nonlocal running, f1_was
         if user32.GetAsyncKeyState(0x71) & 0x8000:      # F2
+            print("Нажата F2 - выход")
             raise KeyboardInterrupt
         f1 = bool(user32.GetAsyncKeyState(0x70) & 0x8000)      # F1
         if f1 and not f1_was:
             running = not running
-            print("Старт" if running else "Пауза")
+            print("Старт (F1)" if running else "Пауза (F1)")
             if not running:
                 mouse(False)
         f1_was = f1
@@ -307,7 +308,7 @@ def main():
             if not any(n in title.value.lower() for n in GAME_WINDOWS):
                 running = False
                 mouse(False)
-                print("Пауза: окно Roblox не активно")
+                print(f"Пауза: окно '{title.value}' не игра")
         return running
 
     def wait(sec, gifts=False):
@@ -478,7 +479,7 @@ def main():
                     print(f"Не поймал. Всего {catches}, сорвалось {fails}")
                 wait(AFTER_CATCH, gifts=True)
     except KeyboardInterrupt:
-        pass
+        print("Остановлено (F2 или Ctrl+C)")
     finally:
         mouse(False)
         di.keyUp("e")
