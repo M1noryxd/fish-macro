@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 # ---------- НАСТРОЙКИ ----------
-VERSION = 2          # увеличивать перед каждым обновлением на GitHub
+VERSION = 3          # увеличивать перед каждым обновлением на GitHub
 UPDATE_URL = "https://raw.githubusercontent.com/M1noryxd/fish-macro/main/fish_macro.py"
 UPDATE_CHECK = True  # False - не проверять обновления при запуске
 
@@ -485,6 +485,7 @@ def main():
 
 
 if __name__ == "__main__":
+    print(f"Макрос рыбалки, версия {VERSION}")
     if not update_if_needed():
         try:
             main()
