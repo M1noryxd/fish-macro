@@ -1,4 +1,6 @@
 __pycache__/
 *.png
+*.bak
+*.new
 log.txt
 error.txt

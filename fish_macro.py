@@ -4,12 +4,22 @@
 F1 - старт/пауза, F2 - выход.
 """
 import ctypes
+import os
+import re
+import subprocess
+import sys
 import time
+import urllib.request
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 # ---------- НАСТРОЙКИ ----------
+VERSION = 1          # увеличивать перед каждым обновлением на GitHub
+UPDATE_URL = "https://raw.githubusercontent.com/M1noryxd/fish-macro/main/fish_macro.py"
+UPDATE_CHECK = True  # False - не проверять обновления при запуске
+
 CAST_HOLD = 1.0      # сколько секунд держать E при забросе
 STEP_EVERY = 2       # шаг вперёд раз в столько уловов
 GAME_WINDOWS = ("roblox", "voidstrap")   # названия окна игры
@@ -145,6 +155,43 @@ def read_progress(img, column_height):
     h, s, v = cv2.split(cv2.cvtColor(img, cv2.COLOR_BGR2HSV))
     fill = (h > 75) & (h < 100) & (s > 60) & (v > 150)
     return min((fill.sum(axis=1) >= 3).sum() / (column_height * 0.77), 1.0)
+
+
+# ---------- ОБНОВЛЕНИЕ ----------
+def parse_version(text):
+    m = re.search(r"^VERSION\s*=\s*(\d+)", text, re.M)
+    return int(m.group(1)) if m else None
+
+
+def update_if_needed():
+    """Проверяет новую версию на GitHub. True - запущен новый процесс."""
+    if not UPDATE_CHECK or os.environ.get("FISH_MACRO_UPDATED"):
+        return False
+    path = Path(__file__).resolve()
+    try:
+        req = urllib.request.Request(UPDATE_URL, headers={
+            "User-Agent": "fish-macro", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            data = r.read(200_000)
+        text = data.decode("utf-8")
+        remote = parse_version(text)
+        if remote is None or remote <= VERSION:
+            return False
+        # проверяем, что скачался целый рабочий скрипт, а не страница ошибки
+        if "def main(" not in text or parse_version(text) is None:
+            return False
+        compile(text, "fish_macro.py", "exec")
+        path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
+        tmp = path.with_name(path.name + ".new")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"Обновление не проверено ({e}), запускаю текущую версию")
+        return False
+    print(f"Обновлено до версии {remote} (была {VERSION}), перезапуск...")
+    env = dict(os.environ, FISH_MACRO_UPDATED="1")
+    subprocess.Popen([sys.executable, str(path), *sys.argv[1:]], env=env)
+    return True
 
 
 # ---------- УПРАВЛЕНИЕ ----------
@@ -377,15 +424,16 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        import traceback
-        error = traceback.format_exc()
-        print(error)
+    if not update_if_needed():
         try:
-            with open("error.txt", "w", encoding="utf-8") as f:
-                f.write(error)
-        except OSError:
-            pass
-    input("Макрос остановлен. Нажмите Enter, чтобы закрыть.")
+            main()
+        except Exception:
+            import traceback
+            error = traceback.format_exc()
+            print(error)
+            try:
+                with open("error.txt", "w", encoding="utf-8") as f:
+                    f.write(error)
+            except OSError:
+                pass
+        input("Макрос остановлен. Нажмите Enter, чтобы закрыть.")
