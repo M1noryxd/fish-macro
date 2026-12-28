@@ -4,6 +4,7 @@
 F1 - старт/пауза, F2 - выход.
 """
 import ctypes
+import ctypes.wintypes
 import os
 import re
 import subprocess
@@ -16,7 +17,7 @@ import cv2
 import numpy as np
 
 # ---------- НАСТРОЙКИ ----------
-VERSION = 1          # увеличивать перед каждым обновлением на GitHub
+VERSION = 2          # увеличивать перед каждым обновлением на GitHub
 UPDATE_URL = "https://raw.githubusercontent.com/M1noryxd/fish-macro/main/fish_macro.py"
 UPDATE_CHECK = True  # False - не проверять обновления при запуске
 
@@ -30,6 +31,8 @@ BITE_TIMEOUT = 25    # если нет поклёвки столько секу�
 LEAD_ZONE = 0.12     # упреждение по инерции зелёной зоны, сек
 LEAD_FISH = 0.05     # упреждение по движению рыбы, сек
 DEBUG = False        # True - печатать положение рыбы и зоны
+OPEN_PRESENT = True  # самому нажимать кнопку OPEN PRESENT, если выпал подарок
+GIFT_EVERY = 0.4     # как часто проверять кнопку подарка, сек
 
 ZOOM_HOLD = 2.0      # сколько секунд держать I при настройке камеры
 ZOOM_OUT = 5         # сколько раз нажать O
@@ -157,6 +160,30 @@ def read_progress(img, column_height):
     return min((fill.sum(axis=1) >= 3).sum() / (column_height * 0.77), 1.0)
 
 
+# ---------- ПОДАРКИ ----------
+def find_present_button(roi, sw, sh):
+    """Ищет кнопку OPEN PRESENT в roi. Возвращает (cx, cy) в координатах roi."""
+    b, g, r = cv2.split(roi.astype(np.int16))
+    mx = np.maximum(np.maximum(b, g), r)
+    mn = np.minimum(np.minimum(b, g), r)
+    dark = ((mx > 30) & (mx < 120) & (mx - mn < 25)).astype(np.uint8)
+    kx = max(5, int(sw * 0.0035) | 1)
+    ky = max(3, int(sh * 0.004) | 1)
+    closed = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((ky, kx), np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+    for x, y, ww, hh, area in stats[1:]:
+        if hh < 5 or ww < 5:
+            continue
+        aspect = ww / hh
+        fill = area / (ww * hh)
+        bright = (roi[y:y + hh, x:x + ww].max(axis=2) > 170).mean()
+        if (0.06 <= ww / sw <= 0.12 and 0.02 <= hh / sh <= 0.05
+                and 3.5 <= aspect <= 6.5 and fill >= 0.7
+                and 0.03 <= bright <= 0.30):
+            return x + ww / 2, y + hh / 2
+    return None
+
+
 # ---------- ОБНОВЛЕНИЕ ----------
 def parse_version(text):
     m = re.search(r"^VERSION\s*=\s*(\d+)", text, re.M)
@@ -231,6 +258,37 @@ def main():
             (di.mouseDown if down else di.mouseUp)()
             holding = down
 
+    # кнопка OPEN PRESENT выпадает под центром экрана, чуть левее
+    gift_region = {"left": int(sw * 0.35), "top": int(sh * 0.83),
+                   "width": int(sw * 0.25), "height": int(sh * 0.11)}
+    next_gift = 0.0
+
+    def open_present():
+        nonlocal next_gift
+        if not OPEN_PRESENT or holding:
+            return
+        now = time.perf_counter()
+        if now < next_gift:
+            return
+        next_gift = now + GIFT_EVERY
+        roi = np.array(screen.grab(gift_region))[:, :, :3]
+        found = find_present_button(roi, sw, sh)
+        if not found:
+            return
+        cx = gift_region["left"] + found[0]
+        cy = gift_region["top"] + found[1]
+        print("Подарок! Открываю")
+        pt = ctypes.wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        di.moveTo(int(cx), int(cy))
+        time.sleep(0.05)
+        di.mouseDown()
+        time.sleep(0.06)
+        di.mouseUp()
+        time.sleep(0.1)
+        di.moveTo(pt.x, pt.y)
+        next_gift = time.perf_counter() + 2.0   # даём подарку открыться
+
     def keys():
         nonlocal running, f1_was
         if user32.GetAsyncKeyState(0x71) & 0x8000:      # F2
@@ -252,11 +310,13 @@ def main():
                 print("Пауза: окно Roblox не активно")
         return running
 
-    def wait(sec):
+    def wait(sec, gifts=False):
         end = time.perf_counter() + sec
         while time.perf_counter() < end:
             if not keys():
                 return False
+            if gifts:
+                open_present()
             time.sleep(0.01)
         return True
 
@@ -291,6 +351,7 @@ def main():
         while time.perf_counter() - start < BITE_TIMEOUT:
             if not keys():
                 return False
+            open_present()
             if has_bite(grab(EXCL), k, ignore):
                 print("Клюёт!")
                 di.mouseDown()
@@ -406,16 +467,16 @@ def main():
                 catches += 1
                 minutes = (time.perf_counter() - started) / 60
                 print(f"Поймал. Всего {catches}, сорвалось {fails}, прошло {minutes:.0f} мин")
-                if wait(AFTER_CATCH) and catches % STEP_EVERY == 0:
+                if wait(AFTER_CATCH, gifts=True) and catches % STEP_EVERY == 0:
                     di.keyDown(STEP_KEY)
                     time.sleep(STEP_TIME)
                     di.keyUp(STEP_KEY)
-                    wait(1.0)      # пауза перед следующим нажатием E
+                    wait(1.0, gifts=True)      # пауза перед следующим нажатием E
             else:
                 if running:      # пауза посреди игры не считается срывом
                     fails += 1
                     print(f"Не поймал. Всего {catches}, сорвалось {fails}")
-                wait(AFTER_CATCH)
+                wait(AFTER_CATCH, gifts=True)
     except KeyboardInterrupt:
         pass
     finally:
